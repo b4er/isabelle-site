@@ -25,8 +25,9 @@ object Config {
   }
 
   /* a page command: the site's own, which exports its items, or a document command of the
-     enclosing system (text, section, ...), whose top-level body is read from the source */
-  sealed case class Command(name: String, external: Boolean)
+     enclosing system (text, section, ...), whose top-level body is read from the source;
+     a block command with a fixed audience is also inline markup for that audience */
+  sealed case class Command(name: String, external: Boolean, audience: Option[String] = None)
 
   sealed case class Part(id: String, label: String)
   sealed case class Link(label: String, url: String)
@@ -90,7 +91,8 @@ object Config {
         val commands =
           items.collect({ case XML.Elem(Markup("command", props), _) =>
             val name = prop(props, "name")
-            name -> Command(name, external = prop(props, "external") == "true") }).toMap
+            name -> Command(name, external = prop(props, "external") == "true",
+              audience = Properties.get(props, "audience")) }).toMap
         if (axes.isEmpty) error("Site configuration declares no axes (Site.axes in the site theory)")
         Config(prop(config_props, "title"), prop(config_props, "logo"), prop(config_props, "icon"),
           prop(config_props, "index"), parts, links, repository = prop(config_props, "repository"), sources = sources,

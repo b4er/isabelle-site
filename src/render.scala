@@ -61,13 +61,15 @@ class Render(
         case it @ Page.Thm(thms, _) =>
           thms.collect({ case XML.Elem(Markup("thm", Markup.Name(name)), _) =>
             Display(it, scope, Facts.THM, name, fresh(name)) })
-        case it @ Page.Source(name, kind, _) =>
+        case it @ Page.Source(names, kind, _) =>
           Exn.capture {
-            val ref = Facts.resolve_any(store, name, kind)
-            val (elems, range) = def_range(ref)
-            val id = fresh(ref.name)
-            ((ref.kind, ref.name) :: Source.defined(elems.snapshot, range)).distinct
-              .map({ case (k, n) => Display(it, scope, k, n, id) })
+            Page.source_names(names).flatMap { name =>
+              val ref = Facts.resolve_any(store, name, kind)
+              val (elems, range) = def_range(ref)
+              val id = fresh(ref.name)
+              ((ref.kind, ref.name) :: Source.defined(elems.snapshot, range)).distinct
+                .map({ case (k, n) => Display(it, scope, k, n, id) })
+            }
           } match { case Exn.Res(ds) => ds case Exn.Exn(_) => Nil }   // reported at the item
         case _ => Nil
       })
@@ -159,6 +161,16 @@ class Render(
       }
     }
 
+    /* inline markup of a block command: a span gated like the block, its links scoped
+       like the block's */
+    def gate(name: String, body: () => XML.Body): Option[XML.Body] =
+      config.commands.get(name).flatMap(_.audience).map { aud =>
+        val printed = audience(profiles.parse_pred(aud))
+        scope = scope :+ printed
+        val inner = try body() finally { scope = scope.dropRight(1) }
+        List(XML.Elem(Markup("span", List("class" -> "gated", "data-audience" -> printed)), inner))
+      }
+
     def link(target: String): (String, String) = {
       val (page_name, anchor) =
         Strings.split(target, "#", 2) match {
@@ -191,20 +203,24 @@ class Render(
 
     /* the defining command of an entity, as source, labelled with the logic its session is
        built on: the ancestor whose parent is Pure, so "Isabelle/HOL" or "Isabelle/ZF" */
-    def defining(ref: Facts.Ref, id: Option[String]): XML.Body = {
-      val (elems, range) = def_range(ref)
+    def defining(refs: List[(Facts.Ref, Option[String])]): XML.Body = {
+      val parts = refs.map({ case (ref, id) => val (elems, range) = def_range(ref); (elems.snapshot, range, id) })
       val structure = store.background.sessions_structure
       def logic(session: String): String =
         structure.get(session).flatMap(_.parent) match {
           case Some(Sessions.Pure) | None => session
           case Some(parent) => logic(parent)
         }
-      val kind = "Isabelle/" + logic(structure.theory_qualifier(elems.snapshot.node_name.theory))
-      List(Source.render(elems.snapshot, range, links, id, Some(kind)))
+      val kind = "Isabelle/" + logic(structure.theory_qualifier(parts.head._1.node_name.theory))
+      List(Source.render_all(parts, links, Some(kind)))
     }
 
-    def source(name: String, kind: Option[String], id: Option[String]): XML.Body =
-      defining(Facts.resolve_any(store, name, kind), id)
+    /* the defining commands of one or more names, as one display */
+    def source(names: String, kind: Option[String], id: Facts.Ref => Option[String]): XML.Body =
+      Page.source_names(names) match {
+        case Nil => error("source item without a name")
+        case ns => defining(ns.map(n => { val ref = Facts.resolve_any(store, n, kind); (ref, id(ref)) }))
+      }
   }
 
 
@@ -235,7 +251,9 @@ class Render(
         val printed = this.audience(pred)
         refs.scope = refs.scope :+ printed
         val body = try rec(inner) finally { refs.scope = refs.scope.dropRight(1) }
-        List(XML.Elem(Markup("div", ("data-audience" -> printed) :: attrs), body))
+        /* a tag makes the block that element, so a gated table cell drops out of its row */
+        val tag = attrs.find(_._1 == "tag").map(_._2).getOrElse("div")
+        List(XML.Elem(Markup(tag, ("data-audience" -> printed) :: attrs.filterNot(_._1 == "tag")), body))
       case Page.Verbatim(cmd, attrs, text, _) =>
         val tag = attrs.find(_._1 == "tag").map(_._2).getOrElse(cmd)
         val classes = attrs.find(_._1 == "class").map(a => Word.explode(a._2)).getOrElse(Nil)
@@ -269,8 +287,9 @@ class Render(
       case it @ Page.Thm(thms, _) =>
         here(Thm_Display.html(thms, links,
           name => refs.displays.find(d => (d.item eq it) && d.name == name).map(_.id)))
-      case it @ Page.Source(name, kind, _) =>
-        here(refs.source(name, kind, refs.displays.find(_.item eq it).map(_.id)))
+      case it @ Page.Source(names, kind, _) =>
+        here(refs.source(names, kind, ref =>
+          refs.displays.find(d => (d.item eq it) && d.kind == ref.kind && d.name == ref.name).map(_.id)))
     }
   }
 
@@ -369,10 +388,25 @@ class Render(
         case _ => false
       }).map { id =>
       val label = config.part(id).label
+      def link(h: Page.Heading, anchor: String): XML.Tree =
+        HTML.link("#" + anchor, HTML.text(Symbol.decode(h.title)))
+      /* a section with its subsections under it */
       def headings(p: Page.Page): XML.Body =
         if (p.name != page.name) Nil
-        else anchors(p).filter(_._1.level == 2).map({ case (h, anchor) =>
-          HTML.item(List(HTML.link("#" + anchor, HTML.text(Symbol.decode(h.title))))) })
+        else {
+          val sections =
+            anchors(p).foldLeft(List.empty[((Page.Heading, String), List[(Page.Heading, String)])]) {
+              case (secs, a) if a._1.level == 2 => (a, Nil) :: secs
+              case ((sec, subs) :: secs, a) if a._1.level == 3 => (sec, a :: subs) :: secs
+              case (secs, _) => secs
+            }.reverse
+          sections.map({ case ((h, anchor), subs) =>
+            val sub =
+              if (subs.isEmpty) Nil
+              else List(XML.Elem(Markup("div", List("class" -> "sub")),
+                List(XML.elem("ul", subs.reverse.map({ case (h, a) => HTML.item(List(link(h, a))) })))))
+            HTML.item(link(h, anchor) :: sub) })
+        }
       def entry(p: Page.Page): XML.Body = {
         val link =
           XML.Elem(Markup("a", ("href" -> p.file_name) ::

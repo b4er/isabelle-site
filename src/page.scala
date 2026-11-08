@@ -30,6 +30,9 @@ object Page {
   case class Thm(thms: XML.Body, line: Int) extends Item   // the facts as printed (Thm_Display)
   case class Source(name: String, kind: Option[String], line: Int) extends Item
 
+  /* a source item names one or more entities, separated by white space */
+  def source_names(text: String): List[String] = Word.explode(text)
+
   /* the outermost blocks, at any container depth: what a reader without a profile misses */
   def outer_blocks(items: List[Item]): List[Block] =
     items.flatMap({

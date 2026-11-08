@@ -185,7 +185,8 @@ details.profile .profile-reset:hover { text-decoration: underline; }
 .layout { display: flex; gap: 3rem; align-items: flex-start; width: 100%; max-width: 75rem; box-sizing: border-box; margin: 0 auto; padding: 0 1.5rem 4rem; flex: 1 0 auto; }
 main { flex: 1 1 auto; min-width: 0; max-width: 46rem; }
 .layout > main:only-child { margin-inline: auto; }
-nav.rail { flex: 0 0 14rem; position: sticky; top: 4.5rem; font-size: .92em; padding-top: 1.5rem; }
+nav.rail { flex: 0 0 14rem; position: sticky; top: 4.5rem; font-size: .92em; padding-top: 1.5rem;
+  max-height: calc(100vh - 4.5rem); overflow-y: auto; box-sizing: border-box; scrollbar-width: thin; }
 nav.rail h2 { font-size: .75em; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 .5rem; }
 nav.rail ul { list-style: none; margin: 0; padding: 0; }
 nav.rail ul ul, nav.rail ul.headings { margin: .2rem 0 .5rem .8rem; border-left: 1px solid var(--line); padding-left: .7rem; }
@@ -193,8 +194,19 @@ nav.rail li { margin: .25rem 0; }
 nav.rail a { text-decoration: none; color: var(--muted); }
 nav.rail a:hover { color: var(--accent); }
 nav.rail a[aria-current] { color: var(--fg); font-weight: 600; }
+nav.rail ul.headings a, nav.rail ul ul a { position: relative; display: inline-block; transition: color .2s ease; }
+nav.rail ul.headings a::before, nav.rail ul ul a::before {
+  content: ""; position: absolute; left: calc(-.7rem - 1px); top: -.1rem; bottom: -.1rem; width: 2px;
+  background: var(--accent); transform: scaleY(0); opacity: 0; transition: transform .25s ease, opacity .25s ease;
+}
+nav.rail a[aria-current="location"]::before { transform: scaleY(1); opacity: 1; }
+nav.rail.spy .sub { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .3s ease, visibility .3s; }
+nav.rail.spy li.open > .sub { grid-template-rows: 1fr; visibility: visible; }
+nav.rail.spy .sub > ul { overflow: hidden; min-height: 0; margin-top: 0; margin-bottom: 0; font-size: .95em; transition: margin .3s ease; }
+nav.rail.spy li.open > .sub > ul { margin-bottom: .4rem; }
+@media (prefers-reduced-motion: reduce) { nav.rail a, nav.rail a::before, nav.rail .sub { transition: none; } }
 @media (max-width: 60rem) {
-  nav.rail { position: static; flex-basis: 100%; order: 2; border-top: 1px solid var(--line); }
+  nav.rail { position: static; flex-basis: 100%; order: 2; border-top: 1px solid var(--line); max-height: none; overflow: visible; }
   .layout { flex-wrap: wrap; }
 }
 

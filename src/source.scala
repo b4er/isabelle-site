@@ -106,6 +106,23 @@ object Source {
     id match { case Some(s) => HTML.id(s)(pre) case None => pre }
   }
 
+  /* several defining commands as one display, in order with a blank line between; each
+     keeps its own anchor */
+  def render_all(parts: List[(Document.Snapshot, Text.Range, Option[String])], links: Links,
+      kind: Option[String] = None): XML.Elem =
+    parts match {
+      case List((snapshot, range, id)) => render(snapshot, range, links, id, kind)
+      case _ =>
+        val body =
+          parts.zipWithIndex.flatMap({ case ((snapshot, range, id), i) =>
+            val sep = if (i == 0) Nil else List(XML.Text("\n\n"))
+            val anchor = id.toList.map(s => XML.Elem(Markup("span", List("id" -> s)), List(XML.Text(""))))
+            sep ::: anchor ::: html(snapshot.xml_markup(range = range, elements = Markup.Elements.full), links)
+          })
+        val pre = HTML.source(body)
+        kind match { case Some(k) => new HTML.Attribute("data-kind", k)(pre) case None => pre }
+    }
+
   /* the entities (kind, name) whose defining occurrence lies in the range: what a source
      display shows the definition of, so a page reference to any of them can point there */
   def defined(snapshot: Document.Snapshot, range: Text.Range): List[(String, String)] = {

@@ -129,6 +129,73 @@
     if (a) a.hidden = (window.scrollY || window.pageYOffset || 0) < 400;
   }
 
+  function heading(a) {
+    return document.getElementById(decodeURIComponent(a.getAttribute('href').slice(1)));
+  }
+
+  /* the rail marks the section being read: the last heading above the reading line */
+  var RAIL_SWITCH = 0.65;
+  function render_rail() {
+    var links = document.querySelectorAll('nav.rail a[href^="#"]'), here = null, i;
+    if (!links.length) return;
+    var line = 6 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    var bottom = window.innerHeight + (window.scrollY || window.pageYOffset || 0)
+      >= document.documentElement.scrollHeight - 2;
+    var seen = [], tops = [], cur = -1;
+    for (i = 0; i < links.length; i++) {
+      var h = heading(links[i]), shown = !!(h && h.offsetParent);
+      if (links[i].parentNode.parentNode.parentNode.classList.contains('sub'))
+        links[i].parentNode.hidden = !shown;
+      if (!shown) continue;
+      seen.push(links[i]);
+      tops.push(h.getBoundingClientRect().top);
+      if (tops[tops.length - 1] <= line) cur = tops.length - 1;
+    }
+    if (cur >= 0 && cur + 1 < tops.length
+        && (line - tops[cur]) / (tops[cur + 1] - tops[cur]) >= RAIL_SWITCH) cur++;
+    if (bottom) cur = seen.length - 1;
+    here = cur >= 0 ? seen[cur] : null;
+
+    var pin = rail_pin && rail_pin.isConnected && heading(rail_pin);
+    if (pin && pin.offsetParent) {
+      var top = pin.getBoundingClientRect().top;
+      if (bottom || (top >= 0 && top <= line)) here = rail_pin;
+    }
+    if (!rail_lock) mark_rail(here);
+  }
+
+  function mark_rail(here) {
+    Array.prototype.forEach.call(document.querySelectorAll('nav.rail a[href^="#"]'), function (a) {
+      if (a === here) a.setAttribute('aria-current', 'location');
+      else if (a.getAttribute('aria-current') === 'location') a.removeAttribute('aria-current');
+    });
+    var sub = here && here.closest('.sub'), open = sub ? sub.parentNode : here && here.parentNode;
+    Array.prototype.forEach.call(document.querySelectorAll('nav.rail .sub'), function (s) {
+      s.parentNode.classList.toggle('open', s.parentNode === open);
+    });
+  }
+
+  var rail_lock = null, rail_pin = null, rail_timer = 0;
+  function rail_settle(ms) {
+    clearTimeout(rail_timer);
+    rail_timer = setTimeout(function () { rail_lock = null; render_rail(); }, ms);
+  }
+  function rail_click(e) {
+    var a = e.target.closest && e.target.closest('nav.rail a[href^="#"]');
+    if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    rail_lock = rail_pin = a;
+    mark_rail(a);
+    rail_settle(400);
+  }
+  function rail_unpin() { rail_pin = null; }
+
+  var rail_frame = 0;
+  function on_scroll() {
+    render_to_top();
+    if (rail_lock) { rail_settle(150); return; }
+    if (!rail_frame) rail_frame = requestAnimationFrame(function () { rail_frame = 0; render_rail(); });
+  }
+
   /* the graph of the statistics page */
 
   var ZOOM_MS = 350, FADE_MS = 150;
@@ -273,6 +340,9 @@
     render_url();
     render_control();
     render_to_top();
+    var rail = document.querySelector('nav.rail');
+    if (rail) rail.classList.add('spy'); // the subsections fold only js
+    render_rail();
     /* the hook for a site's own scripts, after a profile change or a page swap */
     document.dispatchEvent(new CustomEvent('site:render', { detail: { profile: profile } }));
   }
@@ -364,7 +434,12 @@
     save(profile);
     bind();
     render();
-    window.addEventListener('scroll', render_to_top, { passive: true });
+    window.addEventListener('scroll', on_scroll, { passive: true });
+    window.addEventListener('resize', on_scroll, { passive: true });
+    document.addEventListener('click', rail_click);
+    ['wheel', 'touchstart', 'keydown'].forEach(function (t) {
+      window.addEventListener(t, rail_unpin, { passive: true });
+    });
 
     /* the header's dropdowns (the profile and menu), swap replaces the control */
     function open_dropdowns() { return document.querySelectorAll('header details[open]'); }

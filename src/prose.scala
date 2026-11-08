@@ -1,8 +1,9 @@
 /*  Title:      site/src/prose.scala
 
 Prose inside cartouches: paragraphs, \<^item> lists, control-symbol markup
-(\<^emph> \<^bold> \<^verbatim> \<^url> \<^cite>), inline cartouches as code, and
-@{thm|const|type ...} antiquotations.
+(\<^emph> \<^bold> \<^verbatim> \<^url> \<^cite>, and a block command's name as inline
+markup for the block's readers), inline cartouches as code, and @{thm|const|type ...}
+antiquotations.
 */
 
 package site
@@ -15,6 +16,9 @@ object Prose {
     def inline(kind: String, name: String): XML.Body
     def link(target: String): (String, String)   // internal "Page#anchor" -> (href, title)
     def cite(keys: String): XML.Body             // \<^cite>‹key› or ‹key1 and key2›
+    /* \<^name>‹prose› for a block command: the prose, gated like the block; None when the
+       name is no block command */
+    def gate(name: String, body: () => XML.Body): Option[XML.Body]
   }
 
   private val scheme = """^[a-zA-Z][a-zA-Z0-9+.-]*:""".r
@@ -88,6 +92,9 @@ object Prose {
               val (href, title) = refs.link(b)
               List(HTML.link(href, HTML.text(Symbol.decode(title))))
             case ("cite", Some(b)) => refs.cite(b)
+            case (n, Some(b)) if n.nonEmpty =>
+              refs.gate(n, () => html(b, refs).flatMap(unpar))
+                .getOrElse(error("Unsupported markup " + quote(source)))
             case _ => error("Unsupported markup " + quote(source))
           }
         case Antiquote.Antiq(source) =>

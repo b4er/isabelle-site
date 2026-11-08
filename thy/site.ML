@@ -310,8 +310,13 @@ val markup_with_body = ["cartouche", "emph", "bold", "verbatim", "url", "cite"];
 val markup_alone = ["item", "enum"];
 val antiquotations = ["thm", "const", "type"];
 
-fun check_markup markdown src =
+fun block_names ctxt =
+  Symtab.fold (fn (name, (Block _, _)) => cons name | _ => I)
+    (Commands.get (Proof_Context.theory_of ctxt)) [];
+
+fun check_markup ctxt markdown src =
   let
+    val blocks = block_names ctxt;
     fun plain what pos =
       if markdown then ()
       else error ("A heading is plain text on this site: no " ^ what ^ Position.here pos);
@@ -323,12 +328,12 @@ fun check_markup markdown src =
               if member (op =) markup_alone name then ()
               else error ("Unsupported markup " ^ quote (control name) ^ " on this site" ^
                 Position.here pos)
-            else if member (op =) markup_with_body name then
-              (if name = "emph" orelse name = "bold"
+            else if member (op =) markup_with_body name orelse member (op =) blocks name then
+              (if name = "emph" orelse name = "bold" orelse member (op =) blocks name
                then List.app check (Antiquote.parse_comments pos (Symbol_Pos.cartouche_content body))
                else ())
             else error ("Unsupported markup " ^ quote (control name ^ Symbol.open_ ^ "..." ^ Symbol.close) ^
-              " on this site (expected " ^ commas (map control (tl markup_with_body)) ^
+              " on this site (expected " ^ commas (map control (tl markup_with_body @ blocks)) ^
               ", or a bare cartouche for code)" ^ Position.here pos)
           end
       | check (Antiquote.Antiq {body, range = (pos, _), ...}) =
@@ -354,7 +359,7 @@ fun check_prose ctxt markdown src =
   let
     val _ = Context_Position.reports ctxt (Document_Output.document_reports src);
     val _ = Document_Output.output_document ctxt {markdown = markdown} src;
-  in check_markup markdown src end;
+  in check_markup ctxt markdown src end;
 
 fun line_props pos = [("line", string_of_int (the_default 0 (Position.line_of pos)))];
 
@@ -512,8 +517,10 @@ fun config thy =
       XML.Elem (("profile", [("name", name)]),
         map2 (fn (a, _, _) => fn l => XML.Elem (("value", [("axis", a), ("level", string_of_int l)]), []))
           axes levels);
-    fun command (name, (_, external)) =
-      XML.Elem (("command", [("name", name), ("external", if external then "true" else "false")]), []);
+    fun command (name, (kind, external)) =
+      XML.Elem (("command",
+        [("name", name), ("external", if external then "true" else "false")] @
+        (case kind of Block {audience = SOME pred} => [("audience", pred)] | _ => [])), []);
   in
     XML.Elem (("config",
         [("title", Title.get thy), ("logo", Logo.get thy), ("icon", Icon.get thy),
@@ -569,11 +576,20 @@ fun checked_command keyword description check =
 fun thms_command keyword description =
   item_command keyword description Thms (Parse.input Parse.cartouche) (K (K ()));
 
+(* a block command is also inline markup of the same name: \<^name>\<open>prose\<close> is shown to
+   the same readers as the block *)
+fun inline_block name =
+  Document_Output.antiquotation_raw_embedded (Binding.name name) (Scan.lift Args.cartouche_input)
+    (fn ctxt => fn txt =>
+      (Context_Position.reports ctxt (Document_Output.document_reports txt);
+        Document_Output.output_document ctxt {markdown = false} txt));
+
 fun block_command keyword audience =
+ (Theory.setup (inline_block (#1 keyword));
   item_command keyword
     ("prose for readers with " ^ (if audience = "" then "the given audience" else quote audience))
     (Block {audience = if audience = "" then NONE else SOME audience})
-    Parse.document_source (K (K ()));
+    Parse.document_source (K (K ())));
 
 fun page_command keyword description =
   item_command keyword description (Prose {markdown = false}) Parse.document_source
