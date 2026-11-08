@@ -136,7 +136,7 @@ object Site {
     val head = Isabelle_System.bash("git rev-parse --short HEAD", cwd = dir)
     if (head.ok) {
       val status = Isabelle_System.bash("git status --porcelain --untracked-files=no", cwd = dir)
-      Some((head.out.trim, status.ok && status.out.trim.nonEmpty))
+      Some((Strings.trim(head.out), status.ok && Strings.trim(status.out).nonEmpty))
     }
     else proper_string(Isabelle_System.getenv("GITHUB_SHA")).map(sha => (sha.take(7), false))
   }

@@ -3,6 +3,7 @@ module = lib/site.jar
 requirements = env:ISABELLE_SCALA_JAR
 sources = \
   src/site.scala \
+  src/strings.scala \
   src/config.scala \
   src/bib.scala \
   src/store.scala \

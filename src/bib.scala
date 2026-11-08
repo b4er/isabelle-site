@@ -16,16 +16,16 @@ object Bib {
 
     def people: List[String] = {
       val a = if (field("author").nonEmpty) field("author") else field("editor")
-      if (a.isEmpty) Nil else a.split("""\s+and\s+""").toList.map(_.trim).filter(_.nonEmpty)
+      if (a.isEmpty) Nil else Strings.split(a, """\s+and\s+""").map(Strings.trim).filter(_.nonEmpty)
     }
     /* "Milner, Robin" or "Robin Milner": the surname either way, a particle kept with it */
     def surnames: List[String] =
       people.map(p =>
-        if (p.contains(",")) p.takeWhile(_ != ',').trim
+        if (p.contains(",")) Strings.trim(p.takeWhile(_ != ','))
         else {
-          val words = p.split("""\s+""").toList
+          val words = Word.explode(p)
           val (rest, last) = (words.init, words.last)
-          val particles = rest.reverse.takeWhile(w => Bib.particles(w.toLowerCase)).reverse
+          val particles = rest.reverse.takeWhile(w => Bib.particles(Word.lowercase(w))).reverse
           (particles :+ last).mkString(" ")
         })
 
@@ -75,7 +75,7 @@ object Bib {
      markers need their numbers before the references page is written */
   private val cite_marker = """\\<\^cite>(?:\\<open>|‹)(.*?)(?:\\<close>|›)""".r
   def keys(text: String): List[String] =
-    text.trim.split("""\s+and\s+""").toList.map(_.trim).filter(_.nonEmpty)
+    Strings.split(Strings.trim(text), """\s+and\s+""").map(Strings.trim).filter(_.nonEmpty)
   def cited(pages: List[Page.Page]): List[String] =
     (for {
       page <- pages
@@ -95,7 +95,7 @@ object Bib {
       }
   }
   def index(bib: Map[String, Entry], cited: List[String], style: String): Index =
-    Index(cited.flatMap(bib.get).sortBy(e => (e.surnames.headOption.getOrElse(e.key).toLowerCase, e.year, e.key)), style)
+    Index(cited.flatMap(bib.get).sortBy(e => (Word.lowercase(e.surnames.headOption.getOrElse(e.key)), e.year, e.key)), style)
 
 
   /* reading the file: Isabelle's tokenizer gives the chunks, the fields are read off their
@@ -109,18 +109,18 @@ object Bib {
   private val ligatures = List("\\ss" -> "ß", "\\ae" -> "æ", "\\AE" -> "Æ", "\\oe" -> "œ", "\\OE" -> "Œ",
     "\\o" -> "ø", "\\O" -> "Ø", "\\aa" -> "å", "\\AA" -> "Å", "\\l" -> "ł", "\\L" -> "Ł", "---" -> "\u2014", "--" -> "\u2013")
   def detex(s: String): String = {
-    val s1 = accent.replaceAllIn(s, m => java.util.regex.Matcher.quoteReplacement(
-      java.text.Normalizer.normalize(m.group(2) + accents(m.group(1).head), java.text.Normalizer.Form.NFC)))
-    ligatures.foldLeft(s1)({ case (t, (a, b)) => t.replace(a, b) })
+    val s1 = accent.replaceAllIn(s, m => scala.util.matching.Regex.quoteReplacement(
+      java.text.Normalizer.normalize(m.group(2) + accents(m.group(1).head), java.text.Normalizer.Form.NFC).nn))
+    ligatures.foldLeft(s1)({ case (t, (a, b)) => t.replacing(a -> b) })
   }
 
   private def clean(s: String): String = {
-    val t = s.trim
+    val t = Strings.trim(s)
     val inner =
-      if (t.startsWith("{") && t.endsWith("}") && t.length >= 2) t.substring(1, t.length - 1)
-      else if (t.startsWith("\"") && t.endsWith("\"") && t.length >= 2) t.substring(1, t.length - 1)
+      if (t.startsWith("{") && t.endsWith("}") && t.length >= 2) t.substring(1, t.length - 1).nn
+      else if (t.startsWith("\"") && t.endsWith("\"") && t.length >= 2) t.substring(1, t.length - 1).nn
       else t
-    detex(inner).replaceAll("[{}]", "").replaceAll("""\s+""", " ").trim
+    Strings.trim(detex(inner).replacing("[{}]".r -> "", """\s+""".r -> " "))
   }
 
   private def fields(toks: List[Bibtex.Token]): Map[String, String] = {
@@ -140,7 +140,7 @@ object Bib {
               if (kw("}")(t) || kw(")")(t)) depth -= 1
               !stop
             })
-          result += (name.source.toLowerCase -> clean(value.map(_.source).mkString))
+          result += (Word.lowercase(name.source) -> clean(value.map(_.source).mkString))
           rest = tail
         case _ => rest = Nil
       }
@@ -160,7 +160,7 @@ object Bib {
         val body = toks.dropWhile(t => !t.is_open).drop(1)
         val after_name = body.dropWhile(_.is_name)
         val inner = if (after_name.nonEmpty && (after_name.last.source == "}" || after_name.last.source == ")")) after_name.init else after_name
-        Entry(chunk.name, chunk.kind.toLowerCase, fields(inner))
+        Entry(chunk.name, Word.lowercase(chunk.kind), fields(inner))
       }
     val dup = Library.duplicates(entries.map(_.key))
     if (dup.nonEmpty) error("Duplicate bib keys in " + path + ": " + commas_quote(dup))

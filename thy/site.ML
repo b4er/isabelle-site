@@ -528,7 +528,7 @@ fun config thy =
   end;
 
 val _ =
-  (Theory.setup o Thy_Info.add_presentation) (fn _ => fn thy =>
+  (Theory.setup o Thy_Presentation.add_hook) (fn _ => fn thy =>
     Export.export thy (Path.binding0 (Path.explode "site/config.xml")) [config thy]);
 
 

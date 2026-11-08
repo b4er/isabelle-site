@@ -10,6 +10,12 @@ import isabelle._
 
 
 object Source {
+  /* an entity markup as (kind, name): Markup.Entity extracts a Name_Space.Entry since Isabelle2026 */
+  private object Entity {
+    def unapply(markup: Markup): Option[(String, String)] =
+      Markup.Entity.unapply(markup).map(e => (e.kind, e.name))
+  }
+
   /* theory elements, from the source text of a snapshot */
 
   type Element = Thy_Element.Element_Command
@@ -55,7 +61,7 @@ object Source {
         /* a reference links to the definition; the defining occurrence itself is plain text,
            as in browser_info: a package (datatype, class) reports every entity it derives at
            the one binding, and nested links are no HTML */
-        case XML.Elem(markup @ Markup.Entity(kind, name), inner) if entity_kinds(kind) && !name.startsWith("local.") =>
+        case XML.Elem(markup @ Entity(kind, name), inner) if entity_kinds(kind) && !name.startsWith("local.") =>
           val html = body(inner)
           markup match {
             case Markup.Entity.Def(_) => html
@@ -83,7 +89,7 @@ object Source {
           html match {
             /* no duplicate wrapper: the inner span's classes are already among this one's */
             case List(XML.Elem(Markup("span", List(("class", c1))), inner))
-                if c1.split(" ").forall(c.split(" ").contains) => List(HTML.span(c, inner))
+                if Word.explode(c1).forall(Word.explode(c).contains) => List(HTML.span(c, inner))
             case _ => if (c.isEmpty) html else List(HTML.span(c, html))
           }
         case XML.Text(text) => HTML.text(Symbol.decode(text))
@@ -105,7 +111,7 @@ object Source {
   def defined(snapshot: Document.Snapshot, range: Text.Range): List[(String, String)] = {
     def defs(t: XML.Tree): List[(String, String)] =
       t match {
-        case XML.Elem(markup @ Markup.Entity(kind, name), inner) if entity_kinds(kind) =>
+        case XML.Elem(markup @ Entity(kind, name), inner) if entity_kinds(kind) =>
           (markup match { case Markup.Entity.Def(_) => List((kind, name)) case _ => Nil }) :::
             inner.flatMap(defs)
         case XML.Elem(_, inner) => inner.flatMap(defs)

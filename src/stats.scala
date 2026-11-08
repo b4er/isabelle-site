@@ -113,10 +113,10 @@ object Stats {
             case None =>
               using_optional(store.store.try_open_database(session))({
                 case Some(db) => store.store.read_session_timing(db, session)
-                case None => Nil
+                case None => Build_Log.Session_Timing(Nil)
               })
           }
-        Markup.Timing_Properties.get(props)
+        props.ml_timing
       }
 
       /* as Sessions.Base builds session_graph_display, without the sessions the imported
@@ -274,7 +274,7 @@ object Stats {
       "aria-label" -> label,
       "viewBox" -> (num(box.x) + " " + num(box.y) + " " + num(box.width) + " " + num(box.height)),
       "width" -> num(box.width), "height" -> num(box.height),
-      "font-family" -> metrics.font.getFamily, "font-size" -> metrics.font.getSize.toString)),
+      "font-family" -> metrics.font.getFamily.nn, "font-size" -> metrics.font.getSize.toString)),
       edges ::: nodes)
   }
 

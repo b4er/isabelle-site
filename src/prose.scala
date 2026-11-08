@@ -32,7 +32,7 @@ object Prose {
     val pieces =
       Antiquote.read(text).flatMap({
         case Antiquote.Text(s) =>
-          Library.separate(Break, s.split(paragraph_break, -1).toList.map(t => Inline(Antiquote.Text(t))))
+          Library.separate(Break, Strings.split(s, paragraph_break, -1).map(t => Inline(Antiquote.Text(t))))
         case a @ Antiquote.Control(c) if item_controls(c) => List(Break, Inline(a))  // each item is a paragraph
         case a => List(Inline(a))
       })
@@ -77,7 +77,7 @@ object Prose {
           val (control, cartouche) =
             if (Symbol.is_control(syms.head)) (syms.head, syms.tail.mkString) else ("", source)
           val body = if (cartouche.isEmpty) None else Some(Scan.Parsers.cartouche_content(cartouche))
-          val name = if (control.isEmpty) "" else control.substring(3, control.length - 1)
+          val name = if (control.isEmpty) "" else control.substring(3, control.length - 1).nn
           (name, body) match {
             case ("", Some(b)) => List(HTML.code(HTML.text(Symbol.decode(b))))
             case ("emph", Some(b)) => List(HTML.emph(html(b, refs).flatMap(unpar)))
@@ -91,7 +91,7 @@ object Prose {
             case _ => error("Unsupported markup " + quote(source))
           }
         case Antiquote.Antiq(source) =>
-          val inner = source.substring(2, source.length - 1)
+          val inner = source.substring(2, source.length - 1).nn
           Token.explode(Keyword.Keywords.empty, inner).filter(_.is_proper) match {
             case List(kind, name) if kind.is_ident && name.is_name =>
               kind.content match {

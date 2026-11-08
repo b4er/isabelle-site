@@ -50,7 +50,7 @@ class Site_Store(
     (for {
       entry <- export_names.iterator
       if entry.theory == theory && entry.name.startsWith(item_prefix)
-      offset <- Value.Int.unapply(entry.name.substring(item_prefix.length).stripSuffix(".xml"))
+      offset <- Value.Int.unapply(entry.name.substring(item_prefix.length).nn.stripSuffix(".xml"))
     } yield offset -> context(entry.name).yxml()).toMap
   }
 

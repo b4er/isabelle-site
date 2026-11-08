@@ -25,7 +25,7 @@ class Render(
   /* heading anchors: unique slugs of the titles, in order */
 
   def slug(title: String): String =
-    Symbol.decode(title).toLowerCase.replaceAll("[^a-z0-9]+", "-").stripPrefix("-").stripSuffix("-")
+    Word.lowercase(Symbol.decode(title)).replacing("[^a-z0-9]+".r -> "-").stripPrefix("-").stripSuffix("-")
 
   def anchors(page: Page.Page): List[(Page.Heading, String)] = {
     var seen = Set.empty[String]
@@ -161,9 +161,10 @@ class Render(
 
     def link(target: String): (String, String) = {
       val (page_name, anchor) =
-        target.split("#", 2) match {
-          case Array(p) => (p, "")
-          case Array(p, a) => (p, a)
+        Strings.split(target, "#", 2) match {
+          case List(p, a) => (p, a)
+          case p :: _ => (p, "")
+          case Nil => ("", "")
         }
       /* a page by name, or a part by id: a part is entered at its first page and the
          link reads as the part's label, as in the header */
@@ -195,7 +196,7 @@ class Render(
       val structure = store.background.sessions_structure
       def logic(session: String): String =
         structure.get(session).flatMap(_.parent) match {
-          case Some(Thy_Header.PURE) | None => session
+          case Some(Sessions.Pure) | None => session
           case Some(parent) => logic(parent)
         }
       val kind = "Isabelle/" + logic(structure.theory_qualifier(elems.snapshot.node_name.theory))
@@ -237,7 +238,7 @@ class Render(
         List(XML.Elem(Markup("div", ("data-audience" -> printed) :: attrs), body))
       case Page.Verbatim(cmd, attrs, text, _) =>
         val tag = attrs.find(_._1 == "tag").map(_._2).getOrElse(cmd)
-        val classes = attrs.find(_._1 == "class").map(_._2.split(" ").toList).getOrElse(Nil)
+        val classes = attrs.find(_._1 == "class").map(a => Word.explode(a._2)).getOrElse(Nil)
         val body = HTML.text(Symbol.decode(text))
         List(XML.Elem(Markup(tag, attrs.filterNot(_._1 == "tag")),
           if (classes.contains("code")) List(HTML.code(body)) else body))
@@ -245,7 +246,7 @@ class Render(
          block is a pre.code like a verbatim one, so the two read alike */
       case Page.Checked(cmd, attrs, text, range, _) =>
         val tag = attrs.find(_._1 == "tag").map(_._2).getOrElse("pre")
-        val classes = ("code" :: cmd :: attrs.find(_._1 == "class").map(_._2.split(" ").toList).getOrElse(Nil)).distinct
+        val classes = ("code" :: cmd :: attrs.find(_._1 == "class").map(a => Word.explode(a._2)).getOrElse(Nil)).distinct
         val snapshot = store.snapshot(page.theory)
         val body =
           Position.Range.unapply(range) match {
@@ -344,7 +345,7 @@ class Render(
       badge.toList.map({
         case XML.Elem(Markup(name, props), body) =>
           XML.Elem(Markup(name, props.map({
-            case ("class", c) => ("class", c.replace("checked", "menu-checked"))
+            case ("class", c) => ("class", c.replacing("checked" -> "menu-checked"))
             case p => p
           })), body)
       })
@@ -521,7 +522,7 @@ class Render(
             body.map({
               case XML.Text(s) =>
                 XML.Text(Render.root_url.replaceAllIn(s, m =>
-                  java.util.regex.Matcher.quoteReplacement(m.group(1) + root_prefix + m.group(2))))
+                  scala.util.matching.Regex.quoteReplacement(m.group(1) + root_prefix + m.group(2))))
               case t => t }))
         case XML.Elem(markup, body) =>
           val markup1 =
@@ -594,7 +595,7 @@ class Render(
     /* one pass, so a hole's text inside a page's content is content, not a hole */
     val document =
       Render.hole.replaceAllIn(template, m =>
-        java.util.regex.Matcher.quoteReplacement(
+        scala.util.matching.Regex.quoteReplacement(
           holes.getOrElse(m.group(1), error("Unknown hole {{" + m.group(1) + "}} in the template"))))
 
     File.write(base_dir + Path.basic(page.file_name), document)

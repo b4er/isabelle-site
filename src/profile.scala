@@ -78,13 +78,13 @@ class Profiles(config: Config.Config) {
 
   /* a pre-set name, or "fp=1,proof=none,systems=2,goal=learn" (all axes, any order) */
   def parse_profile(s: String): Profile.Profile =
-    named.find(_._1 == s.trim).map(_._2) getOrElse parse_values(s)
+    named.find(_._1 == Strings.trim(s)).map(_._2) getOrElse parse_values(s)
 
   private def parse_values(s: String): Profile.Profile = {
     val values =
-      for (item <- s.split("[,&]").toList.map(_.trim).filter(_.nonEmpty)) yield
-        item.split("=", 2) match {
-          case Array(a, v) => val ax = config.axis(a.trim); ax.name -> ax.level(v.trim)
+      for (item <- Word.explode(c => c == ',' || c == '&', s).map(Strings.trim).filter(_.nonEmpty)) yield
+        Strings.split(item, "=", 2) match {
+          case List(a, v) => val ax = config.axis(Strings.trim(a)); ax.name -> ax.level(Strings.trim(v))
           case _ => error("Bad profile item " + quote(item) + ": expected axis=level")
         }
     val missing = axes.map(_.name).filterNot(values.map(_._1).contains)
@@ -101,7 +101,7 @@ class Profiles(config: Config.Config) {
 
   def parse_pred(s: String): Profile.Pred = {
     def conj(t: String): Profile.Pred =
-      t.trim.split("\\s+").toList.filter(_.nonEmpty) match {
+      Word.explode(t) match {
         case Nil => error("Empty audience predicate in " + quote(s))
         case atoms =>
           Profile.And(atoms.map({
@@ -112,7 +112,7 @@ class Profiles(config: Config.Config) {
               " with op one of " + Profile.ops.mkString(" "))
           }))
       }
-    s.split("\\|", -1).toList match {
+    Strings.split(s, "\\|", -1) match {
       case List(t) => conj(t)
       case ts => Profile.Or(ts.map(conj))
     }

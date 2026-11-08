@@ -96,7 +96,7 @@ object Page {
           }
         def items: List[Item] = content.map(decode(path))
         def classes: List[String] =
-          attrs.find(_._1 == "class").map(_._2.split(" ").toList).getOrElse(Nil)
+          attrs.find(_._1 == "class").map(a => Word.explode(a._2)).getOrElse(Nil)
         headings.get(name) match {
           case Some(level) => Heading(level, text, attrs, ln)
           case None =>
@@ -104,13 +104,13 @@ object Page {
               case "prose" => Text(text, ln)
               case "container" => Elem(name, attrs, items, ln)
               case "block" =>
-                val attrs1 = ("class" -> ("block " + (name :: classes).distinct.mkString(" ")).trim) ::
+                val attrs1 = ("class" -> ("block " + (name :: classes).distinct.mkString(" "))) ::
                   attrs.filterNot(a => a._1 == "audience" || a._1 == "class")
                 Block(prop(props, "audience"), attrs1, items, ln)
               case "thms" => Thm(content, ln)
               case "verbatim" if name == "html" => Html(text, ln)
               case "verbatim" if name == "source" =>
-                Source(text.trim, attrs.find(_._1 == "kind").map(_._2), ln)
+                Source(Strings.trim(text), attrs.find(_._1 == "kind").map(_._2), ln)
               case "verbatim" => Verbatim(name, attrs, text, ln)
               case "checked" =>
                 val range = props.filter(p => p._1 == Markup.OFFSET || p._1 == Markup.END_OFFSET)
@@ -195,7 +195,7 @@ object Page {
         val control =
           attr("control").map(spec =>
             if (spec == "none") Nil
-            else spec.split("\\s+").toList.filter(_.nonEmpty).map(a => config.axis(a).name))
+            else Word.explode(spec).map(a => config.axis(a).name))
         Some(Page(path, name, theory, h.title, rest,
           is_index = name == config.index, optional_limit = limit,
           part = part, order = order, control = control, rail = !attr("rail").contains("none")))

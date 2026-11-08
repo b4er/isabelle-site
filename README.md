@@ -6,7 +6,7 @@ constants and theorems straight from the session store.
 
 ## Setup
 
-Tested with Isabelle2025-2 and nothing else, register the component and build:
+Requires Isabelle2026 (Isabelle2025-2 and older no longer build), register the component and build:
 
 ```
 isabelle components -u "$PWD"
