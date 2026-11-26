@@ -20,12 +20,15 @@ object Page {
 
   sealed abstract class Item { def line: Int }
   case class Heading(level: Int, title: String, attrs: List[(String, String)], line: Int) extends Item
-  case class Text(text: String, line: Int) extends Item
+  /* start: the symbol offset of the text in its theory, where inline code takes its markup */
+  case class Text(text: String, line: Int)(val start: Option[Int] = None) extends Item
   case class Elem(tag: String, attrs: List[(String, String)], items: List[Item], line: Int) extends Item
   case class Block(audience: String, attrs: List[(String, String)], items: List[Item], line: Int) extends Item
   case class Verbatim(tag: String, attrs: List[(String, String)], text: String, line: Int) extends Item
   // a body its command checked: rendered from the markup reported on range (symbol offsets)
   case class Checked(name: String, attrs: List[(String, String)], text: String, range: Properties.T, line: Int) extends Item
+  /* a code block made by the theory: text in the span vocabulary of doc_thm items */
+  case class Generated(name: String, attrs: List[(String, String)], body: XML.Body, line: Int) extends Item
   case class Html(text: String, line: Int) extends Item
   case class Thm(thms: XML.Body, line: Int) extends Item   // the facts as printed (Thm_Display)
   case class Source(name: String, kind: Option[String], line: Int) extends Item
@@ -85,7 +88,8 @@ object Page {
     def is_attr(t: XML.Tree): Boolean = t match { case XML.Elem(Markup("attr", _), _) => true case _ => false }
 
     tree match {
-      case XML.Elem(Markup("text", props), body) => Text(XML.content(body), line(props))
+      case XML.Elem(Markup("text", props), body) =>
+        Text(XML.content(body), line(props))(Properties.get(props, Markup.OFFSET).map(Value.Int.parse))
       case XML.Elem(Markup("item", props), body) =>
         val name = prop(props, "name")
         val ln = line(props)
@@ -104,7 +108,7 @@ object Page {
           case Some(level) => Heading(level, text, attrs, ln)
           case None =>
             prop(props, "kind") match {
-              case "prose" => Text(text, ln)
+              case "prose" => Text(text, ln)(Properties.get(props, Markup.OFFSET).map(Value.Int.parse))
               case "container" => Elem(name, attrs, items, ln)
               case "block" =>
                 val attrs1 = ("class" -> ("block " + (name :: classes).distinct.mkString(" "))) ::
@@ -115,6 +119,11 @@ object Page {
               case "verbatim" if name == "source" =>
                 Source(Strings.trim(text), attrs.find(_._1 == "kind").map(_._2), ln)
               case "verbatim" => Verbatim(name, attrs, text, ln)
+              case "generated" =>
+                content.collectFirst({ case XML.Elem(Markup("body", _), b) => b }) match {
+                  case Some(b) => Generated(name, attrs, b, ln)
+                  case None => error_at(path, ln, "Malformed page item export: " + name + " without a body")
+                }
               case "checked" =>
                 val range = props.filter(p => p._1 == Markup.OFFSET || p._1 == Markup.END_OFFSET)
                 Checked(name, attrs, text, range, ln)
@@ -136,11 +145,17 @@ object Page {
     def item(span: Command_Span.Span, pos: Token.Pos): List[Item] = {
       val cmd = span.name
       val line = pos.line
-      def body: String =
-        span.content.filter(_.is_proper).drop(1) match {
-          case List(t) if t.kind == Token.Kind.CARTOUCHE || t.is_string => t.content
+      /* the body and, for a cartouche, the offset of its first symbol */
+      def body_start: (String, Option[Int]) = {
+        val toks = span.content.dropWhile(!_.is_command).foldLeft((pos, List.empty[(Token, Token.Pos)]))({
+          case ((p, acc), t) => (p.advance(t), (t, p) :: acc) })._2.reverse
+        toks.filter(_._1.is_proper).drop(1) match {
+          case List((t, p)) if t.kind == Token.Kind.CARTOUCHE => (t.content, Some(p.offset + 1))
+          case List((t, _)) if t.is_string => (t.content, None)
           case _ => error_at(path, line, "Command " + cmd + " needs a cartouche body")
         }
+      }
+      def body: String = body_start._1
       if (cmd == "theory" || cmd == "end") Nil
       else config.commands.get(cmd) match {
         case None => error_at(path, line, "Command " + quote(cmd) + " is not a page command")
@@ -151,7 +166,7 @@ object Page {
             case None if command.external =>
               headings.get(cmd) match {
                 case Some(level) => List(Heading(level, body, Nil, line))
-                case None => List(Text(body, line))
+                case None => List(Text(body, line)(body_start._2))
               }
             case None =>
               error_at(path, line, "No export for " + cmd + ": session " + store.session +

@@ -63,7 +63,8 @@ setup ‹
   Site.parts [("start", "Get started"), ("docs", "Documentation")] #>
   Site.links [("GitHub", "https://example.com")] #>
   Site.repository "https://github.com/me/my-project" #>   (* footer: source and commit *)
-  Site.sources ["my_development"] #>
+  Site.sources ["my_library", "my_development"] #>
+  Site.stats ["my_development"] #>      (* the sources the statistics count; default all *)
   Site.badge false #>
   Site.bib "document/root.bib" #>
   Site.cite_audience "proof>=result" #>
@@ -93,6 +94,11 @@ one, with the holes `{{head}}` `{{title}}` `{{body_attrs}}` `{{index}}`
 `{{site}}` `{{brand}}` `{{nav}}` `{{control}}` `{{rail}}` `{{page_title}}`
 `{{content}}` `{{pager}}` `{{badge}}`; an unknown hole is an error. Without one
 the generator uses its default.
+
+Files in `root/` in the session directory are copied as they are to the top of
+the output, for what must sit at the site root: `404.html`, `robots.txt`,
+`CNAME`. They are not pages, so they link with root-absolute URLs; one that
+would replace a generated file is an error.
 
 ### Items
 

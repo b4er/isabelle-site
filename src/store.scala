@@ -110,11 +110,15 @@ class Site_Store(
     }
 
   /* the commands of a theory grouped into elements (statement + proof): parsed once, since
-     every reference into the theory selects one */
+     every reference into the theory selects one, and with the theory's own syntax (a
+     command of the site session may be a plain name there) */
   private val elements = Synchronized(Map.empty[String, Source.Elements])
 
   def elements(name: String): Source.Elements =
-    memo(elements, name) { Source.elements(syntax, snapshot(name)) }
+    memo(elements, name) {
+      val snap = snapshot(name)
+      Source.elements(background.base.theory_syntax(snap.node_name), snap)
+    }
 
 
   /* session dependencies, resolved for a selection of sessions and their ancestors only:

@@ -13,15 +13,17 @@ object Thm_Display {
   val margin = 76.0
 
   /* one figure per thm element; anchor: the id a figure gets for its fact, when the page
-     links to it */
-  def html(thms: XML.Body, links: Source.Links, anchor: String => Option[String] = _ => None): XML.Body =
-    thms.flatMap(thm(_, links, anchor))
+     links to it. The caption links to the proof in the sources, the terms as links say */
+  def html(thms: XML.Body, links: Source.Links, sources: Source.Links,
+      anchor: String => Option[String] = _ => None): XML.Body =
+    thms.flatMap(thm(_, links, sources, anchor))
 
-  private def thm(t: XML.Tree, links: Source.Links, anchor: String => Option[String]): XML.Body = {
+  private def thm(t: XML.Tree, links: Source.Links, sources: Source.Links,
+      anchor: String => Option[String]): XML.Body = {
     def caption(name: String): XML.Elem = {
       val text = HTML.text(Symbol.decode(name))
       XML.elem("figcaption",
-        links.entity(Facts.THM, name) match {
+        sources.entity(Facts.THM, name) match {
           case Some(href) => List(HTML.link(href, text))
           case None => text
         })
@@ -53,15 +55,39 @@ object Thm_Display {
     }
   }
 
-  /* the span vocabulary of the export (see thy/site.ML, spans) */
-  def to_html(body: XML.Body, links: Source.Links): XML.Body = {
+  /* the definitions a body carries: spans of class def, by kind and name */
+  def defs(body: XML.Body): List[(String, String)] =
+    body.flatMap({
+      case XML.Elem(Markup("span", props), inner) =>
+        val here =
+          if (Properties.get(props, "class").contains("def"))
+            (Properties.get(props, "kind"), Properties.get(props, "name")) match {
+              case (Some(k), Some(n)) => List((k, n))
+              case _ => Nil
+            }
+          else Nil
+        here ::: defs(inner)
+      case XML.Elem(_, inner) => defs(inner)
+      case XML.Text(_) => Nil
+    })
+
+  /* the span vocabulary of the export (see thy/site.ML, spans); anchor: the id a
+     definition gets, when the page links to it */
+  def to_html(body: XML.Body, links: Source.Links,
+      anchor: (String, String) => Option[String] = (_, _) => None): XML.Body = {
     def attr(name: String, value: String): HTML.Attribute = new HTML.Attribute(name, value)
     def prop(props: Properties.T, name: String): String = props.find(_._1 == name).map(_._2).getOrElse("")
 
     body.flatMap({
       case XML.Elem(Markup("span", props), inner) =>
-        val html = to_html(inner, links)
+        val html = to_html(inner, links, anchor)
         prop(props, "class") match {
+          case "def" =>
+            val span = HTML.span("def", html)
+            List(anchor(prop(props, "kind"), prop(props, "name")) match {
+              case Some(id) => HTML.id(id)(span)
+              case None => span
+            })
           case "typed" => List(attr("title", Symbol.decode(prop(props, "tip")))(HTML.span("typed", html)))
           case "entity" =>
             val (kind, name) = (prop(props, "kind"), prop(props, "name"))
@@ -71,7 +97,7 @@ object Thm_Display {
             }
           case c => List(HTML.span(c, html))
         }
-      case XML.Elem(_, inner) => to_html(inner, links)  // layout markup left by the formatter
+      case XML.Elem(_, inner) => to_html(inner, links, anchor)  // layout markup left by the formatter
       case XML.Text(s) => HTML.text(Symbol.decode(s))
     })
   }

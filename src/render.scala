@@ -38,9 +38,10 @@ class Render(
   }
 
 
-  /* the displays of a page: what its doc_thm and source items show, by entity, with the
-     blocks the item sits in and the id its element gets. A name displayed twice has an id
-     each; a reference goes to the first it may */
+  /* the displays of a page: what its doc_thm, source and generated items show (a generated
+     item by its spans of class def), by entity, with the blocks the item sits in and the id
+     its element gets. A name displayed twice has an id each; a reference goes to the first
+     it may */
   sealed case class Display(item: Page.Item, scope: List[String], kind: String, name: String, id: String)
 
   def displays(page: Page.Page, taken: Set[String]): List[Display] = {
@@ -71,6 +72,8 @@ class Render(
                 .map({ case (k, n) => Display(it, scope, k, n, id) })
             }
           } match { case Exn.Res(ds) => ds case Exn.Exn(_) => Nil }   // reported at the item
+        case it @ Page.Generated(_, _, body, _) =>
+          Thm_Display.defs(body).map({ case (k, n) => Display(it, scope, k, n, fresh(n)) })
         case _ => Nil
       })
     rec(Nil, page.items)
@@ -103,6 +106,23 @@ class Render(
     val printed = Profile.print(pred)
     audiences.change(_ + (printed -> pred))
     printed
+  }
+
+
+  /* the markup a check reported on a range of the page theory, without the markup of the
+     command and the cartouche around it (which spans the whole body and says nothing about it) */
+  def checked_html(page: Page.Page, range: Symbol.Range, links: Source.Links): XML.Body = {
+    val snapshot = store.snapshot(page.theory)
+    val text_range = Symbol.Text_Chunk(snapshot.node.source).decode(range)
+    val outer =
+      Set("command_range", "command_span", Markup.CARTOUCHE, Markup.LANGUAGE, Markup.TOKEN_RANGE,
+        Markup.ANTIQUOTED, Markup.ANTIQUOTE)
+    def peel(body: XML.Body): XML.Body =
+      body match {
+        case List(XML.Elem(m, inner)) if outer(m.name) => peel(inner)
+        case _ => body
+      }
+    Source.html(peel(snapshot.xml_markup(range = text_range, elements = Markup.Elements.full)), links)
   }
 
 
@@ -151,6 +171,19 @@ class Render(
             .nextOption()
       }
 
+    /* the links of the page's displays: an entity shown on the site scrolls to its display,
+       under the rule of local, and only one the site does not show goes to the sources */
+    val page_links: Source.Links =
+      new Source.Links {
+        def entity(kind: String, name: String): Option[String] =
+          local(kind, name) orElse links.entity(kind, name)
+        override def position(file: String, offset: Int): Option[String] =
+          links.entity_at(file, offset).flatMap({ case (k, n) => local(k, n) }) orElse
+            links.position(file, offset)
+        override def entity_at(file: String, offset: Int): Option[(String, String)] =
+          links.entity_at(file, offset)
+      }
+
     def inline(kind: String, name: String): XML.Body = {
       val ref = Facts.resolve(store, kind, name)
       val text = HTML.text(Long_Name.base_name(ref.name))
@@ -160,6 +193,21 @@ class Render(
         case None => List(title(HTML.span("entity", text)))
       }
     }
+
+    /* inline code: a code element of the kind's class, from the markup its check reported */
+    def code(name: String, code: String, range: Option[Text.Range]): Option[XML.Body] =
+      if (!config.inline_codes(name)) None
+      else {
+        val body =
+          range match {
+            case Some(r) => checked_html(page, r, page_links)
+            case None => HTML.text(Symbol.decode(code))
+          }
+        if (XML.content(body) != Symbol.decode(code))
+          error("Inline code " + quote(code) + " is not at its offset: the snapshot of " +
+            page.theory + " is stale")
+        Some(List(XML.Elem(Markup("code", List("class" -> name)), body)))
+      }
 
     /* inline markup of a block command: a span gated like the block, its links scoped
        like the block's */
@@ -212,7 +260,7 @@ class Render(
           case Some(parent) => logic(parent)
         }
       val kind = "Isabelle/" + logic(structure.theory_qualifier(parts.head._1.node_name.theory))
-      List(Source.render_all(parts, links, Some(kind)))
+      List(Source.render_all(parts, page_links, Some(kind)))
     }
 
     /* the defining commands of one or more names, as one display */
@@ -237,7 +285,7 @@ class Render(
         val id = ids.find(_._1 eq heading).map(_._2) getOrElse error("No anchor for heading " + quote(title))
         refs.heading = Some((id, Symbol.decode(title)))
         List(HTML.id(id)(h(HTML.text(Symbol.decode(title)))))
-      case Page.Text(text, _) => here(Prose.html(text, refs))
+      case t @ Page.Text(text, _) => here(Prose.html(text, refs, t.start))
       case Page.Elem(cmd, attrs, inner, _) =>
         val tag = attrs.find(_._1 == "tag").map(_._2).getOrElse(cmd)
         /* an empty element must still close: the serialiser writes an empty body as <div/>,
@@ -265,27 +313,24 @@ class Render(
       case Page.Checked(cmd, attrs, text, range, _) =>
         val tag = attrs.find(_._1 == "tag").map(_._2).getOrElse("pre")
         val classes = ("code" :: cmd :: attrs.find(_._1 == "class").map(a => Word.explode(a._2)).getOrElse(Nil)).distinct
-        val snapshot = store.snapshot(page.theory)
         val body =
           Position.Range.unapply(range) match {
-            case Some(pos_range) =>
-              val text_range = Symbol.Text_Chunk(snapshot.node.source).decode(pos_range)
-              /* the command's and the cartouche token's own markup span the whole body and say
-                 nothing about it */
-              val outer = Set("command_range", "command_span", Markup.CARTOUCHE, Markup.LANGUAGE, Markup.TOKEN_RANGE)
-              def peel(body: XML.Body): XML.Body =
-                body match {
-                  case List(XML.Elem(m, inner)) if outer(m.name) => peel(inner)
-                  case _ => body
-                }
-              Source.html(peel(snapshot.xml_markup(range = text_range, elements = Markup.Elements.full)), links)
+            case Some(pos_range) => checked_html(page, pos_range, refs.page_links)
             case None => HTML.text(Symbol.decode(text))
           }
         List(XML.Elem(Markup(tag, ("class" -> classes.mkString(" ")) ::
           attrs.filterNot(a => a._1 == "tag" || a._1 == "class")), List(HTML.code(body))))
+      /* a pre.code like a checked block, its spans as in a doc_thm item */
+      case it @ Page.Generated(cmd, attrs, body, _) =>
+        val classes = ("code" :: cmd :: attrs.find(_._1 == "class").map(a => Word.explode(a._2)).getOrElse(Nil)).distinct
+        def anchor(kind: String, name: String): Option[String] =
+          refs.displays.find(d => (d.item eq it) && d.kind == kind && d.name == name).map(_.id)
+        List(XML.Elem(Markup("pre", ("class" -> classes.mkString(" ")) ::
+          attrs.filterNot(a => a._1 == "tag" || a._1 == "class")),
+          List(HTML.code(Thm_Display.to_html(body, refs.page_links, anchor)))))
       case Page.Html(text, _) => List(HTML.raw(HTML.text(Symbol.decode(text))))
       case it @ Page.Thm(thms, _) =>
-        here(Thm_Display.html(thms, links,
+        here(Thm_Display.html(thms, refs.page_links, links,
           name => refs.displays.find(d => (d.item eq it) && d.name == name).map(_.id)))
       case it @ Page.Source(names, kind, _) =>
         here(refs.source(names, kind, ref =>
@@ -528,6 +573,70 @@ class Render(
      layer on top.
      The page shell is site/template.html when the site has one, else Render.default_template. */
 
+  /* the <title> of a page */
+  def page_title(page: Page.Page): String =
+    if (page.is_index || config.title.isEmpty) page.title else config.title + " · " + page.title
+
+  /* the logo's width and height from its SVG viewBox, so the header does not shift when
+     it arrives */
+  lazy val logo_size: List[(String, String)] = {
+    val file = out_dir + Path.explode(config.logo)
+    if (config.logo.isEmpty || !config.logo.endsWith(".svg") || !file.is_file) Nil
+    else
+      Render.view_box.findFirstMatchIn(File.read(file)) match {
+        case Some(m) =>
+          List("width" -> m.group(3).toDouble.round.toString,
+            "height" -> m.group(4).toDouble.round.toString)
+        case None => Nil
+      }
+  }
+
+  /* what search engines and link previews read: a description, the page's canonical
+     address (the closed state's: a profile's copy only restates it and asks not to be
+     indexed), Open Graph and, on the landing page, what the site is about */
+  def meta_tags(page: Page.Page, items: XML.Body, state: Profile.State): XML.Body = {
+    def meta(key: String, name: String, content: String): List[XML.Elem] =
+      if (content.isEmpty) Nil
+      else List(XML.Elem(Markup("meta", List(key -> name, "content" -> content)), Nil))
+    def link(rel: String, href: String): List[XML.Elem] =
+      if (href.isEmpty) Nil else List(XML.Elem(Markup("link", List("rel" -> rel, "href" -> href)), Nil))
+
+    val title = Symbol.decode(page_title(page))
+    val description =
+      if (page.is_index && config.description.nonEmpty) config.description
+      else Render.first_paragraph(items).map(Render.summary).getOrElse("")
+    val url = if (config.url.isEmpty) "" else config.page_url(page.file_name)
+    val image = if (config.url.isEmpty || config.image.isEmpty) "" else config.url + "/" + config.image
+
+    /* raw: the JSON's quotes must not become entities; "</" would end the script */
+    val json_ld =
+      if (!page.is_index || config.url.isEmpty) Nil
+      else {
+        val site =
+          Map("@context" -> "https://schema.org", "@type" -> "WebSite",
+            "name" -> Symbol.decode(config.title), "url" -> (config.url + "/")) ++
+          (if (description.isEmpty) Map.empty else Map("description" -> description)) ++
+          (if (config.repository.isEmpty) Map.empty
+           else Map("about" -> Map("@type" -> "SoftwareSourceCode",
+             "name" -> Symbol.decode(config.title), "codeRepository" -> config.repository)))
+        List(XML.Elem(Markup("script", List("type" -> "application/ld+json")),
+          List(XML.Elem(Markup(Markup.RAW_HTML, Nil),
+            List(XML.Text(JSON.Format(site).replace("</", "<\\/").nn))))))
+      }
+
+    (if (state == Profile.Closed) Nil else meta("name", "robots", "noindex, follow")) :::
+    meta("name", "description", description) :::
+    link("canonical", url) :::
+    meta("property", "og:type", "website") :::
+    meta("property", "og:site_name", Symbol.decode(config.title)) :::
+    meta("property", "og:title", title) :::
+    meta("property", "og:description", description) :::
+    meta("property", "og:url", url) :::
+    meta("property", "og:image", image) :::
+    meta("name", "twitter:card", if (image.isEmpty) "summary" else "summary_large_image") :::
+    json_ld
+  }
+
   /* the directory of a state, with the isabelle.css that finds the fonts from there */
   def prepare_state(state: Profile.State): Unit = {
     val base_dir = Isabelle_System.make_directory(state_dir(state))
@@ -582,6 +691,7 @@ class Render(
       (if (config.icon.isEmpty) Nil
        else List(XML.Elem(Markup("link", List("rel" -> "icon", "href" -> rooted(config.icon)) :::
          (if (mime(config.icon).isEmpty) Nil else List("type" -> mime(config.icon)))), Nil))) :::
+      meta_tags(page, items, state) :::
       assets.filter(_.endsWith(".css")).map(css => HTML.style_file(asset(css))) :::
       // a non-empty body: <script/> is not a closed element in HTML
       assets.filter(_.endsWith(".js")).map(js =>
@@ -596,7 +706,7 @@ class Render(
       XML.Elem(Markup("span", List("class" -> "brand-mark")),
         (if (config.logo.isEmpty) Nil
          else List(XML.Elem(Markup("img", List("class" -> "logo", "src" -> rooted(config.logo),
-           "alt" -> "")), Nil))) :::
+           "alt" -> "") ::: logo_size), Nil))) :::
         List(HTML.span("brand-name", HTML.text(Symbol.decode(config.title)))))
 
     /* the script reads the site's axes and their tags from the body, because a page's
@@ -611,8 +721,7 @@ class Render(
     val holes: Map[String, String] =
       Map(
           "head" -> out(head),
-          "title" -> text(if (page.is_index || config.title.isEmpty) page.title
-            else config.title + " · " + page.title),
+          "title" -> text(page_title(page)),
           "body_attrs" -> body_attrs.map({ case (k, v) => " " + k + "=\"" + XML.text(v) + "\"" }).mkString,
           "index" -> "index.html",                    // Page.file_name of the landing page
           "site" -> text(config.title),
@@ -667,8 +776,32 @@ object Render {
       List(HTML.span("built", built), link(repository, HTML.text("Source"))))
   }
 
+  /* the viewBox of an SVG's root element: x, y, width, height */
+  val view_box: scala.util.matching.Regex =
+    """<svg\b[^>]*?\bviewBox="\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*"""".r
+
+  /* the text of a page's first paragraph that every reader sees */
+  def first_paragraph(body: XML.Body): Option[String] =
+    body.iterator.map({
+      case XML.Elem(Markup("p", _), b) => Some(XML.content(b))
+      case XML.Elem(Markup(_, props), b)
+        if !props.exists(p => p._1 == "data-audience" || p._1 == "hidden") => first_paragraph(b)
+      case _ => None
+    }).collectFirst({ case Some(s) if s.exists(c => !c.isWhitespace) => s })
+
+  /* a description: one line of at most 160 characters, cut at a word */
+  def summary(text: String): String = {
+    val s = Symbol.decode(text).replaceAll("""\s+""", " ").nn.trim.nn
+    if (s.length <= 160) s
+    else {
+      val cut = s.substring(0, 157).nn
+      val at = cut.lastIndexOf(' ')
+      (if (at > 100) cut.substring(0, at).nn else cut).stripSuffix(",").stripSuffix(":") + "…"
+    }
+  }
+
   /* {{name}} in the template */
-  val hole: scala.util.matching.Regex = """\{\{([a-z_]+)\}\}""".r
+  val hole:scala.util.matching.Regex = """\{\{([a-z_]+)\}\}""".r
 
   val default_template: String =
 """<!DOCTYPE html>

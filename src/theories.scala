@@ -65,8 +65,7 @@ object Theories {
 
     private def session_of(theory: String): String = structure.theory_qualifier(theory)
 
-    private lazy val index: Map[(String, String), String] = {
-      val entries =
+    private lazy val entries: List[((String, String), Position.T, String)] =
         for {
           session <- sessions
           chapter = structure(session).chapter
@@ -83,11 +82,26 @@ object Theories {
           val href =
             dir + "/" + chapter + "/" + session + "/" + Long_Name.base_name(theory) + ".html#" +
               entity.kname
-          (kind, entity.name) -> href
+          ((kind, entity.name), entity.pos, href)
         }
-      entries.toMap
-    }
+
+    private lazy val index: Map[(String, String), String] =
+      entries.map({ case (key, _, href) => key -> href }).toMap
+
+    /* a constant or type wins over the facts its definition declares at the same binding */
+    private lazy val by_position: Map[(String, Int), ((String, String), String)] =
+      (for {
+        (key, pos, href) <- entries.reverse
+        file <- Position.File.unapply(pos)
+        offset <- Position.Offset.unapply(pos)
+      } yield (file, offset) -> (key, href)).toMap
 
     def entity(kind: String, name: String): Option[String] = index.get((kind, name))
+
+    override def position(file: String, offset: Int): Option[String] =
+      by_position.get((file, offset)).map(_._2)
+
+    override def entity_at(file: String, offset: Int): Option[(String, String)] =
+      by_position.get((file, offset)).map(_._1)
   }
 }

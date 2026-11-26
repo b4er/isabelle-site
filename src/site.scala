@@ -34,7 +34,7 @@ object Site {
     val configs = store.session_theories.map(thy => thy.theory -> Config.read(store, thy.theory))
     configs.map(_._2).distinct match {
       case List(config) =>
-        for ((what, path) <- List("logo" -> config.logo, "icon" -> config.icon)
+        for ((what, path) <- List("logo" -> config.logo, "icon" -> config.icon, "image" -> config.image)
           if path.nonEmpty && !Render.is_rooted(path))
           error("Site." + what + " " + quote(path) + " is not under " + commas(Render.root_dirs) +
             ": the path is relative to the site root, where only these directories are written")
@@ -82,8 +82,10 @@ object Site {
   private def read_sources(store: Site_Store, config: Config.Config): (Sessions.Deps, Stats.Stats) = {
     for (session <- config.sources if !store.background.sessions_structure.defined(session))
       error("Unknown source session " + quote(session) + " (Site.sources in the site theory)")
+    for (session <- config.stats if !config.sources.contains(session))
+      error("Statistics session " + quote(session) + " is not a source (Site.stats in the site theory)")
     val deps = store.deps(config.sources)
-    (deps, Stats.read(store, deps, config.sources))
+    (deps, Stats.read(store, deps, config.stats))
   }
 
 
@@ -108,6 +110,44 @@ object Site {
     for (dir <- List(own_dir, site_dir) if dir.is_dir) Isabelle_System.copy_dir(dir, target, direct = true)
     List(own_dir, site_dir).flatMap(dir => files(dir).filter(a => a.endsWith(".css") || a.endsWith(".js")).sorted)
   }
+
+  /* the site's root/ directory, copied as is to the top of the output: files that must sit
+     at the site root (404.html, robots.txt, CNAME). They may not shadow what the generator
+     writes there */
+
+  private def copy_root(store: Site_Store, out: Path, page_files: List[String]): List[String] = {
+    val dir = store.session_dir + Path.basic("root")
+    if (!dir.is_dir) Nil
+    else {
+      val files = File.read_dir(dir)
+      val generated =
+        page_files ::: List("site.json", "sitemap.xml", "isabelle.css", "fonts", "profiles", Theories.dir) :::
+          Render.root_dirs
+      val shadowed = files.intersect(generated)
+      if (shadowed.nonEmpty)
+        error("Site root files shadow generated ones: " + commas_quote(shadowed) + " (in " + dir + ")")
+      Isabelle_System.copy_dir(dir, out, direct = true)
+      files
+    }
+  }
+
+  /* for crawlers, when the site knows its address: the pages at the root (the profiles'
+     copies are noindex), and a robots.txt that points at them and keeps the presented
+     sources out of the index, unless the site's root/ brings its own */
+  private def write_crawl(out: Path, config: Config.Config, page_files: List[String],
+      root_files: List[String]): Unit =
+    if (config.url.nonEmpty) {
+      val (index, rest) = page_files.distinct.partition(_ == "index.html")
+      val urls =
+        (index ::: rest.sorted).map(f =>
+          "  <url><loc>" + XML.text(config.page_url(f)) + "</loc></url>\n").mkString
+      File.write(out + Path.basic("sitemap.xml"),
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+        "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" + urls + "</urlset>\n")
+      if (!root_files.contains("robots.txt"))
+        File.write(out + Path.basic("robots.txt"),
+          "User-agent: *\nDisallow: /" + Theories.dir + "/\n\nSitemap: " + config.url + "/sitemap.xml\n")
+    }
 
   /* the machine-readable index of the site */
   private def write_json(out: Path, config: Config.Config, pages: List[Page.Page],
@@ -192,6 +232,7 @@ object Site {
       val states = render.profiles.matrix(profiles.map(render.profiles.parse_profile))
 
       val assets = prepare_output(store, config, source_deps, out, clean, progress)
+      val root_written = copy_root(store, out, site.values.map(_.file_name).toList)
       val template_file = store.session_dir + Path.basic("template.html")
       val template = if (template_file.is_file) File.read(template_file) else Render.default_template
       val stats_html = if (stats_page.isEmpty) Nil else Stats.html(store.options, stats)
@@ -206,6 +247,8 @@ object Site {
           render.write(page, refs_html, states, state, assets, template, badge, footer)
       }
       write_json(out, config, pages, states, stats)
+      write_crawl(out, config, (pages ::: stats_page.toList ::: refs_page.toList).map(_.file_name),
+        root_written)
 
       progress.echo("Wrote " + pages.length + " page(s) in " + states.length +
         " profile state(s) to " + out.expand)

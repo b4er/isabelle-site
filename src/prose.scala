@@ -2,8 +2,8 @@
 
 Prose inside cartouches: paragraphs, \<^item> lists, control-symbol markup
 (\<^emph> \<^bold> \<^verbatim> \<^url> \<^cite>, and a block command's name as inline
-markup for the block's readers), inline cartouches as code, and @{thm|const|type ...}
-antiquotations.
+markup for the block's readers), inline cartouches as code, inline code of a kind the site
+registers (Site.inline_code), and @{thm|const|type ...} antiquotations.
 */
 
 package site
@@ -19,13 +19,17 @@ object Prose {
     /* \<^name>‹prose› for a block command: the prose, gated like the block; None when the
        name is no block command */
     def gate(name: String, body: () => XML.Body): Option[XML.Body]
+    /* \<^name>‹code› for an inline code kind: the code as its check marked it up on the
+       range (symbol offsets), if known; None when the name is no inline code kind */
+    def code(name: String, code: String, range: Option[Text.Range]): Option[XML.Body]
   }
 
   private val scheme = """^[a-zA-Z][a-zA-Z0-9+.-]*:""".r
 
   private val paragraph_break = "\n[ \t]*\n"
 
-  def html(text: String, refs: Refs): XML.Body = {
+  /* start: the symbol offset of the text, if known */
+  def html(text: String, refs: Refs, start: Option[Int] = None): XML.Body = {
     /* paragraphs: split Text pieces at blank lines */
     sealed abstract class Piece
     case object Break extends Piece
@@ -33,8 +37,14 @@ object Prose {
 
     val item_controls = Set("\\<^item>", "\\<^enum>")
 
+    /* the symbol offset of each control, by identity */
+    val antiquotes = Antiquote.read(text)
+    val offsets: List[(Antiquote.Antiquote, Int)] =
+      start.toList.flatMap(i =>
+        antiquotes.zip(antiquotes.scanLeft(i)((off, a) => off + Symbol.length(a.source))))
+
     val pieces =
-      Antiquote.read(text).flatMap({
+      antiquotes.flatMap({
         case Antiquote.Text(s) =>
           Library.separate(Break, Strings.split(s, paragraph_break, -1).map(t => Inline(Antiquote.Text(t))))
         case a @ Antiquote.Control(c) if item_controls(c) => List(Break, Inline(a))  // each item is a paragraph
@@ -82,10 +92,15 @@ object Prose {
             if (Symbol.is_control(syms.head)) (syms.head, syms.tail.mkString) else ("", source)
           val body = if (cartouche.isEmpty) None else Some(Scan.Parsers.cartouche_content(cartouche))
           val name = if (control.isEmpty) "" else control.substring(3, control.length - 1).nn
+          /* the offset of the body, after the control and the open cartouche */
+          val body_start =
+            offsets.find(_._1 eq a).map(_._2 + Symbol.length(control) + 1)
           (name, body) match {
+            case (n, Some(b)) if n.nonEmpty && refs.code(n, b, None).isDefined =>
+              refs.code(n, b, body_start.map(i => Text.Range(i, i + Symbol.length(b)))).get
             case ("", Some(b)) => List(HTML.code(HTML.text(Symbol.decode(b))))
-            case ("emph", Some(b)) => List(HTML.emph(html(b, refs).flatMap(unpar)))
-            case ("bold", Some(b)) => List(XML.elem("strong", html(b, refs).flatMap(unpar)))
+            case ("emph", Some(b)) => List(HTML.emph(html(b, refs, body_start).flatMap(unpar)))
+            case ("bold", Some(b)) => List(XML.elem("strong", html(b, refs, body_start).flatMap(unpar)))
             case ("verbatim", Some(b)) => List(HTML.code(HTML.text(Symbol.decode(b))))
             case ("url", Some(b)) if scheme.findFirstIn(b).isDefined => List(HTML.link(b, HTML.text(b)))
             case ("url", Some(b)) =>
@@ -93,7 +108,7 @@ object Prose {
               List(HTML.link(href, HTML.text(Symbol.decode(title))))
             case ("cite", Some(b)) => refs.cite(b)
             case (n, Some(b)) if n.nonEmpty =>
-              refs.gate(n, () => html(b, refs).flatMap(unpar))
+              refs.gate(n, () => html(b, refs, body_start).flatMap(unpar))
                 .getOrElse(error("Unsupported markup " + quote(source)))
             case _ => error("Unsupported markup " + quote(source))
           }

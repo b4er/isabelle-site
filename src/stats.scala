@@ -279,16 +279,16 @@ object Stats {
   }
 
   /* the session graph, and over it the box of a session holding the session's own graph,
-     shown while the URL fragment names it. The frame is as tall as the tallest of them, so
-     the page does not move when one replaces another; site.js zooms the box out of the
-     session's node and back into it */
-  val graph_label_height = 28   // px, as .graph-label in site.css
+     shown while the URL fragment names it. The frame has the session graph's shape and
+     scales with the column, and every graph is fitted into it, so the page does not move
+     when one replaces another; site.js zooms the box out of the session's node and back
+     into it */
 
   def graph_figure(options: Options, stats: Stats): Option[XML.Elem] =
     if (stats.graph.is_empty) None
     else {
-      def height(svg: XML.Elem): Double =
-        Properties.get(svg.markup.properties, "height").map(_.toDouble).getOrElse(0.0)
+      def size(svg: XML.Elem, name: String): Double =
+        Properties.get(svg.markup.properties, name).map(_.toDouble).getOrElse(0.0)
       /* the label is in the graph's font, so the node's name stays as the node grows */
       def font(svg: XML.Elem): String =
         "font-family: " + Properties.get(svg.markup.properties, "font-family").getOrElse("") +
@@ -308,15 +308,16 @@ object Stats {
                 XML.Elem(Markup("a", List("class" -> "graph-back", "href" -> ("#" + sessions_graph_id))),
                   HTML.text("All sessions")),
                 XML.Elem(Markup("span", List("class" -> "graph-name")), HTML.text(session.name))))
-          (XML.Elem(Markup("div", List("class" -> "graph-session", "id" -> session.graph_id)),
-            List(label, XML.Elem(Markup("div", List("class" -> "graph-body")), List(svg)))),
-            height(svg) + graph_label_height + 2)
+          XML.Elem(Markup("div", List("class" -> "graph-session", "id" -> session.graph_id)),
+            List(label, XML.Elem(Markup("div", List("class" -> "graph-body")), List(svg))))
         }
 
-      val frame_height = (height(overview_svg) :: boxes.map(_._2)).max.ceil.toInt
+      val w = size(overview_svg, "width").ceil.toInt max 1
+      val h = size(overview_svg, "height").ceil.toInt max 1
+      val frame_style = "max-width: " + w + "px; aspect-ratio: " + w + " / " + h
       Some(XML.Elem(Markup("figure", List("class" -> "graph")), List(
-        XML.Elem(Markup("div", List("class" -> "graph-frame", "style" -> ("height: " + frame_height + "px"))),
-          overview :: boxes.map(_._1)))))
+        XML.Elem(Markup("div", List("class" -> "graph-frame", "style" -> frame_style)),
+          overview :: boxes))))
     }
 
   def html(options: Options, stats: Stats): XML.Body = {

@@ -6,6 +6,10 @@ sig
       Text of Input.source
     | Item of (string * Position.T) * attrs * Input.source
 
+  (* a generated code block, as text in the span vocabulary of doc_thm (pretty_xml), for
+     the readers of an audience or for all *)
+  type variant = {audience: string option, body: XML.body}
+
   datatype kind =
       Container
     | Prose of {markdown: bool}
@@ -13,10 +17,14 @@ sig
     | Thms
     | Block of {audience: string option}
     | Checked of {check: Proof.context -> Input.source -> unit}
+    | Generated of {generate: Proof.context -> attrs -> Input.source -> variant list}
 
   val title: string -> theory -> theory
   val logo: string -> theory -> theory
   val icon: string -> theory -> theory
+  val url: string -> theory -> theory
+  val description: string -> theory -> theory
+  val image: string -> theory -> theory
   val badge: bool -> theory -> theory
   val bib: string -> theory -> theory
   val cite_audience: string -> theory -> theory
@@ -27,6 +35,7 @@ sig
   val links: (string * string) list -> theory -> theory
   val repository: string -> theory -> theory
   val sources: string list -> theory -> theory
+  val stats: string list -> theory -> theory
   val axes: (string * string * string list) list -> theory -> theory
   val profiles: (string * string list) list -> theory -> theory
   val axis_tags: (string * (string * string) list) list -> theory -> theory
@@ -47,6 +56,11 @@ sig
     (Proof.context -> Input.source -> unit) -> unit
   val block_command: Outer_Syntax.command_keyword -> string -> unit
   val thms_command: Outer_Syntax.command_keyword -> string -> unit
+  val generated_command: Outer_Syntax.command_keyword -> string ->
+    (Proof.context -> attrs -> Input.source -> variant list) -> unit
+  val pretty_xml: Pretty.T -> XML.body
+  val class_markup: string -> Markup.T
+  val inline_code: binding -> (Proof.context -> Input.source -> unit) -> theory -> theory
   val page_command: Outer_Syntax.command_keyword -> string -> unit
 end;
 
@@ -65,22 +79,29 @@ datatype item =
     Text of Input.source
   | Item of (string * Position.T) * attrs * Input.source;
 
+type variant = {audience: string option, body: XML.body};
+
 datatype kind =
     Container
   | Prose of {markdown: bool}
   | Verbatim
   | Thms
   | Block of {audience: string option}
-  | Checked of {check: Proof.context -> Input.source -> unit};
+  | Checked of {check: Proof.context -> Input.source -> unit}
+  | Generated of {generate: Proof.context -> attrs -> Input.source -> variant list};
 
 structure Title = Site_Setting(type T = string val empty = "");          (* in <title> and the header *)
 structure Logo = Site_Setting(type T = string val empty = "");           (* site-root relative image for the header *)
 structure Icon = Site_Setting(type T = string val empty = "");           (* site-root relative image for the favicon *)
+structure Url = Site_Setting(type T = string val empty = "");            (* absolute URL the site is served at: canonical links, sitemap *)
+structure Description = Site_Setting(type T = string val empty = "");    (* the landing page's description for search and link previews *)
+structure Image = Site_Setting(type T = string val empty = "");          (* site-root relative image for link previews (og:image) *)
 structure Index = Site_Setting(type T = string val empty = "Index");     (* theory of the landing page *)
 structure Parts = Site_Setting(type T = (string * string) list val empty = []);   (* id, label: the top-level navigation *)
 structure Links = Site_Setting(type T = (string * string) list val empty = []);   (* label, URL: nav items that leave the site *)
 structure Repository = Site_Setting(type T = string val empty = "");   (* URL: the footer links it and the commit the site was built from *)
 structure Sources = Site_Setting(type T = string list val empty = []);   (* sessions presented as HTML under src/ *)
+structure Stats_Sessions = Site_Setting(type T = string list val empty = []);   (* sources the statistics count; [] for all *)
 structure Axes = Site_Setting(type T = (string * string * string list) list val empty = []);   (* name, title, level names *)
 structure Profiles = Site_Setting(type T = (string * int list) list val empty = []);   (* name, one level per axis *)
 structure Axis_Tags = Site_Setting(type T = (string * (string * string) list) list val empty = []);   (* axis, per level: tag, hint *)
@@ -100,13 +121,25 @@ structure Commands = Theory_Data
   val merge = Symtab.merge (K true);
 );
 
+(* inline code kinds: \<^name>\<open>code\<close> whose check reports the markup it is rendered from *)
+structure Inline_Codes = Theory_Data
+(
+  type T = unit Symtab.table;
+  val empty = Symtab.empty;
+  val merge = Symtab.merge (K true);
+);
+
 val title = Title.put;
 val logo = Logo.put;
 val icon = Icon.put;
+val url = Url.put;
+val description = Description.put;
+val image = Image.put;
 val index = Index.put;
 val links = Links.put;
 val repository = Repository.put;
 val sources = Sources.put;
+val stats = Stats_Sessions.put;
 val badge = Badge.put;
 val bib = Bib.put;
 val cite_audience = Cite_Audience.put;
@@ -317,6 +350,7 @@ fun block_names ctxt =
 fun check_markup ctxt markdown src =
   let
     val blocks = block_names ctxt;
+    val codes = Symtab.keys (Inline_Codes.get (Proof_Context.theory_of ctxt));
     fun plain what pos =
       if markdown then ()
       else error ("A heading is plain text on this site: no " ^ what ^ Position.here pos);
@@ -328,12 +362,13 @@ fun check_markup ctxt markdown src =
               if member (op =) markup_alone name then ()
               else error ("Unsupported markup " ^ quote (control name) ^ " on this site" ^
                 Position.here pos)
+            else if member (op =) codes name then ()
             else if member (op =) markup_with_body name orelse member (op =) blocks name then
               (if name = "emph" orelse name = "bold" orelse member (op =) blocks name
                then List.app check (Antiquote.parse_comments pos (Symbol_Pos.cartouche_content body))
                else ())
             else error ("Unsupported markup " ^ quote (control name ^ Symbol.open_ ^ "..." ^ Symbol.close) ^
-              " on this site (expected " ^ commas (map control (tl markup_with_body @ blocks)) ^
+              " on this site (expected " ^ commas (map control (tl markup_with_body @ blocks @ codes)) ^
               ", or a bare cartouche for code)" ^ Position.here pos)
           end
       | check (Antiquote.Antiq {body, range = (pos, _), ...}) =
@@ -363,8 +398,15 @@ fun check_prose ctxt markdown src =
 
 fun line_props pos = [("line", string_of_int (the_default 0 (Position.line_of pos)))];
 
+(* the offset of the first symbol: inline code is rendered from the markup on its range *)
+fun start_props src =
+  (case Input.source_explode src of
+    (_, pos) :: _ =>
+      (case Position.offset_of pos of SOME i => [(Markup.offsetN, string_of_int i)] | NONE => [])
+  | [] => []);
+
 fun text_xml src =
-  XML.Elem (("text", line_props (Input.pos_of src)), [XML.Text (Input.string_of src)]);
+  XML.Elem (("text", line_props (Input.pos_of src) @ start_props src), [XML.Text (Input.string_of src)]);
 
 fun body_xml src = XML.Elem (("body", []), [XML.Text (Input.string_of src)]);
 
@@ -419,6 +461,8 @@ fun spans (t as XML.Text _) = [t]
 
 val pretty_to_xml = Pretty.symbolic_output #> Bytes.content #> YXML.parse_body #> maps spans;
 
+fun pretty_xml_unbreakable p = pretty_to_xml (Pretty.unbreakable p);
+
 fun render_normal ctxt th =
   XML.Elem (("normal", []), pretty_to_xml (Thm.pretty_thm ctxt th));
 
@@ -443,6 +487,9 @@ fun freeze ctxt th = Variable.import true [th] ctxt |> #1 |> #2 |> the_single;
 val thm_options = ["rule", "display"];
 
 in
+
+(* a pretty on one line, in the span vocabulary of doc_thm *)
+val pretty_xml = pretty_xml_unbreakable;
 
 fun check_thms ctxt (name, pos) attrs body =
   let
@@ -482,10 +529,25 @@ fun check_item ctxt (Text src) = (check_prose ctxt true src; text_xml src)
                 | (NONE, SOME pred) => pred
                 | (NONE, NONE) => error ("Block without audience" ^ Position.here pos));
             in item "block" [("audience", pred)] (check_container ctxt body) end
-        | Prose {markdown} => (check_prose ctxt markdown body; item "prose" [] [body_xml body])
+        | Prose {markdown} => (check_prose ctxt markdown body; item "prose" (start_props body) [body_xml body])
         | Verbatim => item "verbatim" [] [body_xml body]
         | Checked {check} => (check ctxt body; item "checked" (range_props body) [body_xml body])
-        | Thms => item "thms" [] (check_thms ctxt name attrs body))
+        | Thms => item "thms" [] (check_thms ctxt name attrs body)
+        | Generated {generate} =>
+            (* one code block per variant; a variant for an audience sits in a block *)
+            let
+              fun code body = item "generated" [] [XML.Elem (("body", []), body)];
+              fun variant {audience = NONE, body} = code body
+                | variant {audience = SOME pred, body} =
+                    (check_audience ctxt (pred, pos);
+                     XML.Elem (("item", [("name", "block"), ("kind", "block"),
+                        ("audience", pred)] @ line_props pos), [code body]));
+            in
+              (case generate ctxt attrs body of
+                [v] => variant v
+              | vs => XML.Elem (("item", [("name", "div"), ("kind", "container")] @ line_props pos),
+                  map variant vs))
+            end)
       end
 and check_items ctxt = map (check_item ctxt)
 and check_container ctxt body =
@@ -502,6 +564,7 @@ fun config thy =
     fun part (id, label) = XML.Elem (("part", [("id", id), ("label", label)]), []);
     fun link (label, url) = XML.Elem (("link", [("label", label), ("url", url)]), []);
     fun source session = XML.Elem (("source", [("session", session)]), []);
+    fun stat session = XML.Elem (("stat", [("session", session)]), []);
     fun axis (name, title, levels) =
       let
         val tags =
@@ -524,14 +587,17 @@ fun config thy =
   in
     XML.Elem (("config",
         [("title", Title.get thy), ("logo", Logo.get thy), ("icon", Icon.get thy),
+         ("url", Url.get thy), ("description", Description.get thy), ("image", Image.get thy),
          ("index", Index.get thy), ("repository", Repository.get thy), ("badge", if Badge.get thy then "true" else "false"),
          ("bib", Bib.get thy), ("cite_audience", Cite_Audience.get thy),
          ("cite_style", (case Cite_Style.get thy of "" => "number" | s => s)),
          ("local_links", if Local_Links.get thy then "true" else "false"),
          ("control_label", (case Control_Label.get thy of "" => "Reader profile" | s => s))]),
       map part (Parts.get thy) @ map link (Links.get thy) @ map source (Sources.get thy) @
+      map stat (Stats_Sessions.get thy) @
       map axis axes @ map profile (Profiles.get thy) @
-      map command (Symtab.dest (Commands.get thy)))
+      map command (Symtab.dest (Commands.get thy)) @
+      map (fn n => XML.Elem (("inline_code", [("name", n)]), [])) (Symtab.keys (Inline_Codes.get thy)))
   end;
 
 val _ =
@@ -576,6 +642,11 @@ fun checked_command keyword description check =
 fun thms_command keyword description =
   item_command keyword description Thms (Parse.input Parse.cartouche) (K (K ()));
 
+(* a code block whose text a function makes from the cartouche *)
+fun generated_command keyword description generate =
+  item_command keyword description (Generated {generate = generate}) (Parse.input Parse.cartouche)
+    (K (K ()));
+
 (* a block command is also inline markup of the same name: \<^name>\<open>prose\<close> is shown to
    the same readers as the block *)
 fun inline_block name =
@@ -583,6 +654,15 @@ fun inline_block name =
     (fn ctxt => fn txt =>
       (Context_Position.reports ctxt (Document_Output.document_reports txt);
         Document_Output.output_document ctxt {markdown = false} txt));
+
+(* a site class on a range: the generator renders it as a span of that class *)
+fun class_markup c = ("site_class", [("class", c)]);
+
+(* \<^name>\<open>code\<close>, checked by check, which reports the markup the generator renders *)
+fun inline_code name check =
+  Inline_Codes.map (Symtab.update (Binding.name_of name, ())) #>
+  Document_Output.antiquotation_raw_embedded name (Scan.lift Args.cartouche_input)
+    (fn ctxt => fn src => (check ctxt src; Document_Output.verbatim ctxt (Input.string_of src)));
 
 fun block_command keyword audience =
  (Theory.setup (inline_block (#1 keyword));

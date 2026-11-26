@@ -41,6 +41,7 @@ object Config {
     links: List[Link],
     repository: String,        // the repository URL for the footer, or "" for no footer
     sources: List[String],     // sessions presented as HTML under src/
+    stats: List[String],       // the sources the statistics count, list and link
     badge: Boolean,            // the "Machine checked" corner badge
     bib: String,               // session-dir relative .bib file the citations resolve in, or ""
     cite_audience: String,     // the audience of a citation marker, or "" for everyone
@@ -49,8 +50,16 @@ object Config {
     control_label: String,     // before the tags in the header control
     axes: List[Axis],
     profiles: List[(String, List[Int])],
-    commands: Map[String, Command]
+    commands: Map[String, Command],
+    inline_codes: Set[String], // \<^name>‹code›, rendered from the markup its check reports
+    url: String = "",          // absolute URL the site is served at, without a final /, or ""
+    description: String = "",  // the landing page's description, or "" for its first paragraph
+    image: String = ""         // site-root relative image for link previews, or ""
   ) {
+    /* the address of a page at the site root, for canonical links and the sitemap */
+    def page_url(file_name: String): String =
+      url + "/" + (if (file_name == "index.html") "" else file_name)
+
     def axis(name: String): Axis =
       axes.find(_.name == name) getOrElse
         error("Unknown axis " + quote(name) + ": expected " + commas(axes.map(_.name)))
@@ -79,6 +88,11 @@ object Config {
             Link(prop(props, "label"), prop(props, "url")) })
         val sources =
           items.collect({ case XML.Elem(Markup("source", props), _) => prop(props, "session") })
+        val stats =
+          items.collect({ case XML.Elem(Markup("stat", props), _) => prop(props, "session") }) match {
+            case Nil => sources
+            case ss => ss
+          }
         val axes =
           items.collect({ case XML.Elem(Markup("axis", props), body) =>
             val levels = body.collect({ case XML.Elem(Markup("level", lp), _) => lp })
@@ -93,15 +107,20 @@ object Config {
             val name = prop(props, "name")
             name -> Command(name, external = prop(props, "external") == "true",
               audience = Properties.get(props, "audience")) }).toMap
+        val inline_codes =
+          items.collect({ case XML.Elem(Markup("inline_code", props), _) => prop(props, "name") }).toSet
         if (axes.isEmpty) error("Site configuration declares no axes (Site.axes in the site theory)")
         Config(prop(config_props, "title"), prop(config_props, "logo"), prop(config_props, "icon"),
-          prop(config_props, "index"), parts, links, repository = prop(config_props, "repository"), sources = sources,
+          prop(config_props, "index"), parts, links, repository = prop(config_props, "repository"), sources = sources, stats = stats,
           badge = prop(config_props, "badge") == "true",
           bib = prop(config_props, "bib"), cite_audience = prop(config_props, "cite_audience"),
           cite_style = prop(config_props, "cite_style"),
           local_links = prop(config_props, "local_links") == "true",
           control_label = prop(config_props, "control_label"),
-          axes, profiles, commands)
+          axes, profiles, commands, inline_codes,
+          url = prop(config_props, "url").stripSuffix("/"),
+          description = prop(config_props, "description"),
+          image = prop(config_props, "image"))
       case _ => error("Malformed site configuration export")
     }
   }

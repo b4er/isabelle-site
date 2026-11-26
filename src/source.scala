@@ -41,6 +41,11 @@ object Source {
 
   trait Links {
     def entity(kind: String, name: String): Option[String]  // href
+    /* a reference that names only where its entity is defined (a constant of a locale,
+       used inside the locale as local.c): file and offset of the definition */
+    def position(file: String, offset: Int): Option[String] = None
+    /* the entity defined there, as (kind, name) */
+    def entity_at(file: String, offset: Int): Option[(String, String)] = None
   }
   object No_Links extends Links { def entity(kind: String, name: String): Option[String] = None }
 
@@ -52,6 +57,13 @@ object Source {
     def attr(name: String, value: String): HTML.Attribute = new HTML.Attribute(name, value)
 
     def body(trees: XML.Body): XML.Body = trees.flatMap(tree)
+
+    def position_link(props: Properties.T): Option[String] =
+      for {
+        file <- Properties.get(props, Markup.DEF_FILE)
+        offset <- Properties.get(props, Markup.DEF_OFFSET).flatMap(Value.Int.unapply)
+        href <- links.position(file, offset)
+      } yield href
 
     def tree(t: XML.Tree): XML.Body =
       t match {
@@ -71,7 +83,17 @@ object Source {
                 case None => List(attr("title", kind + " " + name)(HTML.span("entity", html)))
               }
           }
+        /* an informal comment (* … *) is a note on the source, left out as in documents */
+        case XML.Elem(Markup(Markup.COMMENT, _), inner) if XML.content(inner).startsWith("(*") => Nil
+        case XML.Elem(Markup(Markup.ENTITY, props), inner)
+            if Markup.Entity.Def.unapply(Markup(Markup.ENTITY, props)).isEmpty &&
+              Markup.Name.unapply(props).forall(_.startsWith("local.")) &&
+              position_link(props).isDefined =>
+          List(HTML.link(position_link(props).get, body(inner)))
         case XML.Elem(Markup.Url(href), inner) => List(HTML.link(href, body(inner)))
+        /* a class the site's own check reported (Site.class_markup) */
+        case XML.Elem(Markup("site_class", props), inner) if Properties.get(props, "class").isDefined =>
+          List(HTML.span(Properties.get(props, "class").get, body(inner)))
         case XML.Elem(markup, inner) =>
           val html = body(inner)
           val c =
